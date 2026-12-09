@@ -42,6 +42,8 @@ export const compute = defineProvider({
   resourceTypes: {
     worker: defineResourceType({
       module: "workers",
+      label: "Workers",
+      description: "Machines that each run one task from a container image",
       spec: v.object({
         pool: v.string(),
         name: v.string(),
@@ -96,6 +98,8 @@ export const compute = defineProvider({
     }),
     volume: defineResourceType({
       module: "volumes",
+      label: "Volumes",
+      description: "File shares that the tasks running at once mount together",
       spec: v.object({ pool: v.string(), name: v.string(), sizeGib: v.number(), region: v.string() }),
       resource: v.object({
         id: v.string(),

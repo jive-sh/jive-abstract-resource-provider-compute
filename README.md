@@ -1,19 +1,23 @@
-# jive-abstract-connector-compute
+# jive-abstract-resource-provider-compute
 
-The Jive abstract for compute: where a workflow's tasks run. It declares the compute provider's two resource types,
-each with its CRUD functions, and builds a connector's contract from them. A connector, a `jive-connector-compute-*`
-package that depends on this one, extends it: a Convex component exposing `ComputeComponentApi`, plus its connect code
-([jive-abstract-connector](https://github.com/jive-sh/jive-abstract-connector)).
+The Jive resource provider for compute: where a workflow's tasks run. It defines what every compute system looks like
+to Jive: its resource types (workers, each running one task on a machine of its own, and the volumes tasks share), the
+fields each one takes and returns, the permissions a grant can give on it, and the functions a connector exposes for it.
+A connector for a real system, such as `jive-connector-digitalocean`, implements it, so a workflow runs its tasks the
+same way on every compute system, and the Jive app shows the same names for these resources on every compute
+connector's page.
 
-The definition is in `src/internal/public/compute.ts`. A connector's scaffold writes its functions and validators from
-it, and its build fails when the component differs from the contract.
+This package is a library with no sign-in and no CLI. Signing in, the gate that checks every call, and the
+`jive-connector` CLI that builds a connector belong to
+[jive-abstract-connector](https://github.com/jive-sh/jive-abstract-connector), which defines `defineProvider` and
+`defineConnector`. The definition is in `src/internal/public/compute.ts`.
 
 ## Resource types
 
-| Type | Module | Is | Permissions |
-| --- | --- | --- | --- |
-| `worker` | `workers` | One task: a machine of its own running one container image, with the volumes it mounts and the network its step's kind allows | `run` (create, get, remove), `administer` (list, update) |
-| `volume` | `volumes` | A file share that the tasks running at once mount together, such as an incremental compiler's cache | `mount` (get), `administer` (create, list, update, remove) |
+| Type | Label | Module | Is | Permissions |
+| --- | --- | --- | --- | --- |
+| `worker` | Workers | `workers` | One task: a machine of its own running one container image, with the volumes it mounts and the network its step's kind allows | `run` (create, get, remove), `administer` (list, update) |
+| `volume` | Volumes | `volumes` | A file share that the tasks running at once mount together, such as an incremental compiler's cache | `mount` (get), `administer` (create, list, update, remove) |
 
 Both are named `<pool>/<name>` (lowercase letters, digits and inner dashes, at most 40 characters each). The pool is
 what a connection's reach names, so an organization connects its compute account once, and Jive's server grants each
@@ -42,3 +46,17 @@ README says how it keeps that promise and how it takes the result back.
 - **Volumes are the provider's, not a worker's.** Tasks running at once share a volume, so it outlives every worker
   that mounts it, and an organization creates it once (`administer`).
 - **No `update` of a worker.** A task's machine is never changed while it runs. A different task is a new worker.
+
+## Implementing it
+
+A connector lists this provider with every other provider its account offers, under one sign-in:
+
+```ts
+import { defineConnector } from "jive-abstract-connector";
+import { compute } from "jive-abstract-resource-provider-compute";
+
+export const connector = defineConnector({ providers: [compute], system });
+```
+
+Its component then exposes `ComputeComponentApi`, and the connector's build fails when the component's functions
+differ from it.
