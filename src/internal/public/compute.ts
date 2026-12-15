@@ -1,11 +1,11 @@
 import { v } from "convex/values";
 import { defineProvider, defineResourceType, segmentedId, type ProviderComponentApi } from "jive-abstract-connector";
 
-/** A pool's or a name's spelling: what every compute system takes in a machine's or a share's name. */
+/** Pools, workers and filesystems share the same naming rules. */
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 
 /**
- * Workers and volumes are named `<pool>/<name>`. The pool is what a connection's reach names (an organization's
+ * Workers and filesystems are named `<pool>/<name>`. The pool is what a connection's reach names (an organization's
  * workflows, say), so an organization connects its compute account once and grants each workflow the pools it uses.
  */
 const pooledId = segmentedId({ parts: [{ name: "pool", allowed: NAME }, { name: "name", allowed: NAME }], ignoresCase: false, reach: "pool" });
@@ -32,10 +32,9 @@ export const workerState = v.union(
 );
 
 /**
- * Compute: machines that each run one task from a container image, and the volumes tasks share while they run (an
- * incremental compiler's cache). A worker is started by `create`, read by `get` until it has ended, and gone from the
- * system once it has: the connector removes its machine when the task ends, fails or runs past its deadline, whoever
- * asks, and `remove` removes it at once. A worker's result stays readable by `get` after its machine is gone.
+ * Compute provides workers that each run one task from a container image and filesystems they can share.
+ * The connector removes a worker's machine when its task ends, fails or runs past its deadline.
+ * Calling `remove` stops it immediately. The result stays readable through `get` after the machine is gone.
  */
 export const compute = defineProvider({
   kind: "compute",
@@ -55,8 +54,12 @@ export const compute = defineProvider({
         /** The least the machine must have; the connector picks its system's cheapest size that has both. */
         cpus: v.number(),
         memoryGib: v.number(),
-        /** Volumes of the same connection mounted into the container, each at its path. */
-        volumes: v.array(v.object({ volume: v.string(), path: v.string() })),
+        /** Mount a filesystem from the same connection by its `<pool>/<name>` id. Omit `readOnly` for read-write access. */
+        filesystems: v.array(v.object({
+          filesystem: v.string(),
+          path: v.string(),
+          readOnly: v.optional(v.boolean()),
+        })),
         network,
         /** From when `create` is answered: past it the task is stopped, its machine removed, and it ends `timedOut`. */
         timeoutSeconds: v.number(),
@@ -84,7 +87,11 @@ export const compute = defineProvider({
       createdIn: {
         id: poolId,
         read: ({ pool }) => poolId.ofParts({ pool }),
-        write: (spec, { parts }) => ({ ...spec, pool: parts["pool"]! }),
+        write: (spec, { parts }) => ({
+          ...spec,
+          pool: parts["pool"]!,
+          filesystems: spec.filesystems.map(({ readOnly = false, ...mount }) => ({ ...mount, readOnly })),
+        }),
       },
       listedIn: {
         id: poolId,
@@ -96,10 +103,10 @@ export const compute = defineProvider({
       requires: { create: "run", get: "run", list: "administer", update: "administer", remove: "run" },
       operations: {},
     }),
-    volume: defineResourceType({
-      module: "volumes",
-      label: "Volumes",
-      description: "File shares that the tasks running at once mount together",
+    filesystem: defineResourceType({
+      module: "filesystems",
+      label: "Filesystems",
+      description: "Filesystems that workers can mount and share",
       spec: v.object({ pool: v.string(), name: v.string(), sizeGib: v.number(), region: v.string() }),
       resource: v.object({
         id: v.string(),
@@ -109,7 +116,7 @@ export const compute = defineProvider({
         region: v.string(),
         state: v.union(v.literal("creating"), v.literal("ready")),
       }),
-      /** A volume only grows: its system can't shrink one. */
+      /** Connectors may grow a filesystem but must never shrink it. */
       changes: v.object({ sizeGib: v.optional(v.number()) }),
       parent: v.object({ pool: v.string() }),
       id: pooledId,

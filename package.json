@@ -2,8 +2,8 @@
   "$schema": "./package.schema.json",
   "license": "MIT",
   "name": "jive-abstract-resource-provider-compute",
-  "description": "The Jive resource provider for compute: workers that each run one task on a machine of their own, and the volumes they share. It declares each resource type with its validators, permissions and functions, and jive-connector-<system> packages implement it.",
-  "version": "0.1.0",
+  "description": "The Jive compute provider defines workers that each run one task on a machine of their own and the filesystems they share. Compute connectors implement its resource types, permissions and functions.",
+  "version": "0.2.0",
   "type": "module",
   "peerDependencies": {
     "convex": "^1.48.0",
