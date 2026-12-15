@@ -3,7 +3,7 @@
   "license": "MIT",
   "name": "jive-abstract-resource-provider-compute",
   "description": "The Jive compute provider defines workers that each run one task on a machine of their own and the filesystems they share. Compute connectors implement its resource types, permissions and functions.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "peerDependencies": {
     "convex": "^1.48.0",
@@ -11,7 +11,7 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "jive-abstract-connector": "^0.10.0"
+    "jive-abstract-connector": "0.11.0"
   },
   "devDependencies": {
     "@types/bun": "^1.3.14",

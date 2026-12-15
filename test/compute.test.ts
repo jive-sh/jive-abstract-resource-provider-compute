@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
-import { compute } from "../src/index";
+import { describe, expect, expectTypeOf, test } from "bun:test";
+import type { FunctionArgs, FunctionReturnType } from "convex/server";
+import { compute, type ComputeComponentApi } from "../src/index";
 
 const { worker, filesystem } = compute.resourceTypes;
 
@@ -45,6 +46,35 @@ describe("where a resource is created", () => {
   });
 });
 
+describe("workers bound to one pool", () => {
+  test("all three bound operations require run on the creation pool alone", () => {
+    expect(Object.keys(worker.operations).sort()).toEqual(["createBound", "getBound", "removeBound"]);
+    for (const operation of Object.values(worker.operations)) {
+      expect(operation).toMatchObject({ requires: "run", authorizeAt: "createdIn" });
+      expect(operation).not.toHaveProperty("idArguments");
+    }
+    expect(worker.createdIn.id.parse("decomp")).toMatchObject({ id: "decomp" });
+    expect(worker.createdIn.id.parse("decomp/run-1")).toBeNull();
+    expect(worker.createdIn.id.parse("*")).toBeNull();
+    expect(worker.operations.createBound.args.spec).toBe(worker.spec);
+    expect(filesystem.operations).toEqual({});
+  });
+
+  test("the bound API adds a pool ID to create and a separate worker ID to get and remove", () => {
+    type Workers = ComputeComponentApi["workers"];
+    type Caller = { holder: string; organization: string };
+    type Target = { connection: string; caller: Caller; id: string; worker: string };
+    expectTypeOf<FunctionArgs<Workers["createBound"]>>().toEqualTypeOf<{
+      connection: string; caller: Caller; id: string; spec: FunctionArgs<Workers["create"]>["spec"];
+    }>();
+    expectTypeOf<FunctionArgs<Workers["getBound"]>>().toEqualTypeOf<Target>();
+    expectTypeOf<FunctionArgs<Workers["removeBound"]>>().toEqualTypeOf<Target>();
+    expectTypeOf<FunctionReturnType<Workers["createBound"]>>().toEqualTypeOf<FunctionReturnType<Workers["create"]>>();
+    expectTypeOf<FunctionReturnType<Workers["getBound"]>>().toEqualTypeOf<FunctionReturnType<Workers["get"]>>();
+    expectTypeOf<FunctionReturnType<Workers["removeBound"]>>().toEqualTypeOf<FunctionReturnType<Workers["remove"]>>();
+  });
+});
+
 describe("worker filesystem mounts", () => {
   test("compute exposes workers and filesystems", () => {
     expect(Object.keys(compute.resourceTypes).sort()).toEqual(["filesystem", "worker"]);
@@ -87,7 +117,9 @@ describe("permissions", () => {
   });
 
   test("running a worker never needs administering the pool, and listing does", () => {
-    expect([worker.requires.create, worker.requires.get, worker.requires.remove]).toEqual(["run", "run", "run"]);
-    expect(worker.requires.list).toBe("administer");
+    expect(worker.permissions).toEqual(["run", "administer"]);
+    expect(worker.requires).toEqual({
+      create: "run", get: "run", list: "administer", update: "administer", remove: "run",
+    });
   });
 });

@@ -5,7 +5,7 @@ one task on its own machine. Workers can mount the same filesystem, so they can 
 to each machine.
 
 For example, a workflow can give each compiler read-only access to source files and let it write to a shared cache.
-Set `filesystems` in the worker's `create` spec to an array like this one.
+Set `filesystems` in the worker spec to an array like this one.
 
 ```ts
 [
@@ -26,13 +26,29 @@ This package is a library with no sign-in and no CLI. Signing in, the gate that 
 
 | Type | Label | Module | Is | Permissions |
 | --- | --- | --- | --- | --- |
-| `worker` | Workers | `workers` | One machine running a task from a container image with its filesystem mounts and network access | `run` (create, get, remove), `administer` (list, update) |
+| `worker` | Workers | `workers` | One machine running a task from a container image with its filesystem mounts and network access | `run` (create, get, remove and their bound variants), `administer` (list, update) |
 | `filesystem` | Filesystems | `filesystems` | Shared files that persist after workers exit | `mount` (get), `administer` (create, list, update, remove) |
 
-Both are named `<pool>/<name>` (lowercase letters, digits and inner dashes, at most 40 characters each). The pool is
-what a connection's reach names, so an organization can connect its compute account once and grant each workflow
-`run` on the pools it uses. A grant of `run` on a pool lets its holder start workers there. Reading and removing
-a worker needs `run` on that worker, or on every worker (`*`).
+Workers and filesystems have IDs of the form `<pool>/<name>` (lowercase letters, digits and inner dashes, at most
+40 characters each). A connection's reach lists the pools it covers.
+
+## Running a worker from a workflow
+
+A workflow declares one `worker` resource with the `run` permission. The organization binds it to one named pool,
+such as `build`. The launcher derives the caller, connection and pool ID from that installed binding internally.
+All three operations check `run` on the same pool (`authorizeAt: "createdIn"`).
+
+1. `workers.createBound` takes the pool as `id` and the usual worker `spec`. The connector checks that `spec.pool`
+   matches the binding and records who created the worker.
+2. `workers.getBound` takes the same `id` and the full worker ID as `worker`, for example `build/compile-12`.
+3. `workers.removeBound` takes the same arguments as `workers.getBound` and stops the worker.
+
+Before reading or removing a worker, the connector checks that it belongs to that pool and connection and that
+the caller created it. Sharing a pool gives callers no access to each other's workers. The connector runs cleanup
+without creating per-worker grants. Each bound operation returns the same results as its standard counterpart.
+
+Operators and CI can still use `workers.create` with `run` on the pool and `workers.get` and `workers.remove`
+with `run` on the exact worker ID.
 
 ## A worker's life
 

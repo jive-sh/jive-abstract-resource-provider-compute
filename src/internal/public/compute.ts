@@ -1,5 +1,8 @@
 import { v } from "convex/values";
-import { defineProvider, defineResourceType, segmentedId, type ProviderComponentApi } from "jive-abstract-connector";
+import {
+  defineProvider, defineResourceType, ensuredOf, missing, personNeeded, refused, segmentedId,
+  type OperationDefinition, type ProviderComponentApi,
+} from "jive-abstract-connector";
 
 /** Pools, workers and filesystems share the same naming rules. */
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
@@ -31,6 +34,54 @@ export const workerState = v.union(
   v.literal("timedOut"),
 );
 
+const workerSpec = v.object({
+  pool: v.string(),
+  name: v.string(),
+  /** The image the task runs, as a registry names it: `ghcr.io/acme/step:1.2.0`. */
+  image: v.string(),
+  /** The image's command, replaced; the image's own where empty. */
+  command: v.array(v.string()),
+  environment: v.record(v.string(), v.string()),
+  /** The least the machine must have; the connector picks its system's cheapest size that has both. */
+  cpus: v.number(),
+  memoryGib: v.number(),
+  /** Mount a filesystem from the same connection by its `<pool>/<name>` id. Omit `readOnly` for read-write access. */
+  filesystems: v.array(v.object({
+    filesystem: v.string(),
+    path: v.string(),
+    readOnly: v.optional(v.boolean()),
+  })),
+  network,
+  /** From when `create` is answered: past it the task is stopped, its machine removed, and it ends `timedOut`. */
+  timeoutSeconds: v.number(),
+});
+
+const workerResource = v.object({
+  id: v.string(),
+  pool: v.string(),
+  name: v.string(),
+  state: workerState,
+  /** The container's exit code; null until it has exited, and for a worker that timed out. */
+  exitCode: v.union(v.number(), v.null()),
+  /** The end of what the task printed, at most 64 KiB; null until it has ended. */
+  output: v.union(v.string(), v.null()),
+  /**
+   * How many machines the compute system itself shows for this worker, read from the system when the worker is
+   * read: 1 while it runs, 0 once its machine is gone. More than 0 after it ended is a machine still costing money.
+   */
+  machines: v.number(),
+  createdAt: v.number(),
+  endedAt: v.union(v.number(), v.null()),
+});
+
+const runInPool = {
+  requires: "run",
+  authorizeAt: "createdIn",
+} as const satisfies Pick<OperationDefinition, "requires" | "authorizeAt">;
+
+// The connector checks ownership of this worker. A second grant on the worker would defeat the pool binding.
+const workerTarget = { worker: workerResource.fields.id };
+
 /**
  * Compute provides workers that each run one task from a container image and filesystems they can share.
  * The connector removes a worker's machine when its task ends, fails or runs past its deadline.
@@ -43,44 +94,8 @@ export const compute = defineProvider({
       module: "workers",
       label: "Workers",
       description: "Machines that each run one task from a container image",
-      spec: v.object({
-        pool: v.string(),
-        name: v.string(),
-        /** The image the task runs, as a registry names it: `ghcr.io/acme/step:1.2.0`. */
-        image: v.string(),
-        /** The image's command, replaced; the image's own where empty. */
-        command: v.array(v.string()),
-        environment: v.record(v.string(), v.string()),
-        /** The least the machine must have; the connector picks its system's cheapest size that has both. */
-        cpus: v.number(),
-        memoryGib: v.number(),
-        /** Mount a filesystem from the same connection by its `<pool>/<name>` id. Omit `readOnly` for read-write access. */
-        filesystems: v.array(v.object({
-          filesystem: v.string(),
-          path: v.string(),
-          readOnly: v.optional(v.boolean()),
-        })),
-        network,
-        /** From when `create` is answered: past it the task is stopped, its machine removed, and it ends `timedOut`. */
-        timeoutSeconds: v.number(),
-      }),
-      resource: v.object({
-        id: v.string(),
-        pool: v.string(),
-        name: v.string(),
-        state: workerState,
-        /** The container's exit code; null until it has exited, and for a worker that timed out. */
-        exitCode: v.union(v.number(), v.null()),
-        /** The end of what the task printed, at most 64 KiB; null until it has ended. */
-        output: v.union(v.string(), v.null()),
-        /**
-         * How many machines the compute system itself shows for this worker, read from the system when the worker is
-         * read: 1 while it runs, 0 once its machine is gone. More than 0 after it ended is a machine still costing money.
-         */
-        machines: v.number(),
-        createdAt: v.number(),
-        endedAt: v.union(v.number(), v.null()),
-      }),
+      spec: workerSpec,
+      resource: workerResource,
       changes: v.object({}),
       parent: v.object({ pool: v.string() }),
       id: pooledId,
@@ -101,7 +116,23 @@ export const compute = defineProvider({
       idAfter: () => "unchanged",
       permissions: ["run", "administer"],
       requires: { create: "run", get: "run", list: "administer", update: "administer", remove: "run" },
-      operations: {},
+      operations: {
+        createBound: {
+          ...runInPool,
+          args: { spec: workerSpec },
+          returns: ensuredOf(workerResource),
+        },
+        getBound: {
+          ...runInPool,
+          args: workerTarget,
+          returns: v.union(v.object({ status: v.literal("found"), resource: workerResource }), missing, refused),
+        },
+        removeBound: {
+          ...runInPool,
+          args: workerTarget,
+          returns: v.union(v.object({ status: v.literal("removed") }), missing, personNeeded, refused),
+        },
+      },
     }),
     filesystem: defineResourceType({
       module: "filesystems",
